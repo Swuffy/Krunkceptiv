@@ -2,6 +2,162 @@
 import ui from './ui.html';
 import internalConfig from './config.json';
 
+const ENEMY_CLASS_ROW_MARKER = 'data-krunkceptiv-class-revealed';
+const ENEMY_CLASS_NAMES = [
+    'Triggerman', 'Hunter', 'Run N Gun', 'Spray N Pray', 'Vince', 'Detective',
+    'Marksman', 'Rocketeer', 'Agent', 'Runner', 'Deagler', 'Bowman', 'Commando',
+    'Trooper', 'Survivor', 'Infiltrator'
+];
+const ENEMY_CLASS_WEAPON_ICONS = [
+    'icon_2', 'icon_1', 'icon_4', 'icon_7', 'icon_6', 'icon_5', 'icon_8', 'icon_9',
+    'icon_10', 'icon_0', 'icon_11', 'icon_14', 'icon_15', 'icon_19', 'icon_20', 'icon_29'
+];
+const enemyClassRoster: Record<string, any> = {};
+
+function decodeMessagePack(data: Uint8Array | ArrayBuffer) {
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const textDecoder = new TextDecoder();
+    let offset = 0;
+
+    const ensure = (length: number) => {
+        if(offset + length > bytes.length) throw new RangeError('Incomplete MessagePack value');
+    };
+    const readBytes = (length: number) => {
+        ensure(length);
+        const value = bytes.subarray(offset, offset + length);
+        offset += length;
+        return value;
+    };
+    const readString = (length: number) => textDecoder.decode(readBytes(length));
+    const readArray = (length: number): any[] => {
+        const value = new Array(length);
+        for(let i = 0; i < length; i++) value[i] = readValue();
+        return value;
+    };
+    const readMap = (length: number) => {
+        const value: Record<string, any> = {};
+        for(let i = 0; i < length; i++) value[String(readValue())] = readValue();
+        return value;
+    };
+    const readUint64 = () => {
+        ensure(8);
+        const high = view.getUint32(offset);
+        const low = view.getUint32(offset + 4);
+        offset += 8;
+        return high * 0x100000000 + low;
+    };
+    const readInt64 = () => {
+        ensure(8);
+        const high = view.getInt32(offset);
+        const low = view.getUint32(offset + 4);
+        offset += 8;
+        return high * 0x100000000 + low;
+    };
+    const readExtension = (length: number) => {
+        ensure(length + 1);
+        const type = view.getInt8(offset++);
+        return { type, data: readBytes(length) };
+    };
+
+    function readValue(): any {
+        ensure(1);
+        const prefix = bytes[offset++];
+        if(prefix <= 0x7f) return prefix;
+        if(prefix >= 0xe0) return prefix - 0x100;
+        if((prefix & 0xe0) === 0xa0) return readString(prefix & 0x1f);
+        if((prefix & 0xf0) === 0x90) return readArray(prefix & 0x0f);
+        if((prefix & 0xf0) === 0x80) return readMap(prefix & 0x0f);
+        switch(prefix) {
+            case 0xc0: return null;
+            case 0xc2: return false;
+            case 0xc3: return true;
+            case 0xc4: ensure(1); return readBytes(bytes[offset++]);
+            case 0xc5: ensure(2); { const length = view.getUint16(offset); offset += 2; return readBytes(length); }
+            case 0xc6: ensure(4); { const length = view.getUint32(offset); offset += 4; return readBytes(length); }
+            case 0xc7: ensure(1); return readExtension(bytes[offset++]);
+            case 0xc8: ensure(2); { const length = view.getUint16(offset); offset += 2; return readExtension(length); }
+            case 0xc9: ensure(4); { const length = view.getUint32(offset); offset += 4; return readExtension(length); }
+            case 0xca: ensure(4); { const value = view.getFloat32(offset); offset += 4; return value; }
+            case 0xcb: ensure(8); { const value = view.getFloat64(offset); offset += 8; return value; }
+            case 0xcc: ensure(1); return bytes[offset++];
+            case 0xcd: ensure(2); { const value = view.getUint16(offset); offset += 2; return value; }
+            case 0xce: ensure(4); { const value = view.getUint32(offset); offset += 4; return value; }
+            case 0xcf: return readUint64();
+            case 0xd0: ensure(1); return view.getInt8(offset++);
+            case 0xd1: ensure(2); { const value = view.getInt16(offset); offset += 2; return value; }
+            case 0xd2: ensure(4); { const value = view.getInt32(offset); offset += 4; return value; }
+            case 0xd3: return readInt64();
+            case 0xd4: return readExtension(1);
+            case 0xd5: return readExtension(2);
+            case 0xd6: return readExtension(4);
+            case 0xd7: return readExtension(8);
+            case 0xd8: return readExtension(16);
+            case 0xd9: ensure(1); return readString(bytes[offset++]);
+            case 0xda: ensure(2); { const length = view.getUint16(offset); offset += 2; return readString(length); }
+            case 0xdb: ensure(4); { const length = view.getUint32(offset); offset += 4; return readString(length); }
+            case 0xdc: ensure(2); { const length = view.getUint16(offset); offset += 2; return readArray(length); }
+            case 0xdd: ensure(4); { const length = view.getUint32(offset); offset += 4; return readArray(length); }
+            case 0xde: ensure(2); { const length = view.getUint16(offset); offset += 2; return readMap(length); }
+            case 0xdf: ensure(4); { const length = view.getUint32(offset); offset += 4; return readMap(length); }
+            default: throw new TypeError(`Unsupported MessagePack prefix: ${prefix}`);
+        }
+    }
+
+    return readValue();
+}
+
+function captureEnemyClassPacket(packet: any) {
+    if(!Array.isArray(packet)) return;
+    if(packet[0] === 'cd' && packet[1] && typeof packet[1] === 'object') {
+        for(const key of Object.keys(enemyClassRoster)) delete enemyClassRoster[key];
+        Object.assign(enemyClassRoster, packet[1]);
+    } else if(packet[0] === 'cda') {
+        const key = packet[1];
+        if(key == null) return;
+        if(packet[2]) enemyClassRoster[key] = packet[2];
+        else delete enemyClassRoster[key];
+    }
+}
+
+function inspectEnemyClassMessage(event: MessageEvent) {
+    const inspectBuffer = (buffer: ArrayBuffer) => {
+        if(!(buffer instanceof ArrayBuffer) || buffer.byteLength === 0) return;
+        const lengths = buffer.byteLength > 2 ? [buffer.byteLength - 2, buffer.byteLength] : [buffer.byteLength];
+        for(const length of lengths) {
+            try {
+                const decoded = decodeMessagePack(new Uint8Array(buffer, 0, length));
+                captureEnemyClassPacket(decoded);
+                return;
+            } catch {}
+        }
+    };
+    if(event?.data instanceof ArrayBuffer) {
+        inspectBuffer(event.data);
+    } else if(typeof Blob !== 'undefined' && event?.data instanceof Blob) {
+        event.data.arrayBuffer().then(inspectBuffer).catch(() => {});
+    }
+}
+
+(function initEnemyClassNetworkHook() {
+    const w = window as any;
+    if(w.__krunkceptivClassSocketHooked || !w.WebSocket) return;
+    w.__krunkceptivClassSocketHooked = true;
+
+    const NativeWS = w.WebSocket;
+    const Patched = function(this: any, url: string, protocols?: any) {
+        const ws = protocols !== void 0 ? new NativeWS(url, protocols) : new NativeWS(url);
+        ws.addEventListener('message', inspectEnemyClassMessage);
+        return ws;
+    } as any;
+    Patched.prototype = NativeWS.prototype;
+    Patched.CONNECTING = NativeWS.CONNECTING;
+    Patched.OPEN = NativeWS.OPEN;
+    Patched.CLOSING = NativeWS.CLOSING;
+    Patched.CLOSED = NativeWS.CLOSED;
+    w.WebSocket = Patched;
+})();
+
 enum Inputs {
     Frame = 0,
     Delta = 1,
@@ -33,6 +189,7 @@ class Cheat {
         },
         wallbangs: boolean;
         noAdsFov: boolean;
+        enemyClasses: boolean;
         silentaim: {
             enabled: boolean;
             fovcheck: {
@@ -94,6 +251,8 @@ class Cheat {
                 color: '#ffffff'
             },
             wallbangs: false,
+            noAdsFov: false,
+            enemyClasses: false,
             silentaim: {
                 enabled: false,
                 fovcheck: {
@@ -395,6 +554,8 @@ class Cheat {
         }
 
         if(this.config.wallbangs) document.getElementById('Krunkceptiv.wallbangs')?.classList.add('on');
+        if(this.config.enemyClasses) document.getElementById('Krunkceptiv.enemyClasses')?.classList.add('on');
+        this.initEnemyClassReveal();
     }
 
     saveConfig() {
@@ -703,6 +864,147 @@ class Cheat {
         this.aimbotTarget = target;
         if(this.config.silentaim.enabled && this.config.silentaim.fovcheck.enabled && this.config.silentaim.fovcheck.draw) this.drawFOV(this.config.silentaim.fovcheck);
         if(this.config.smoothaim.enabled && this.config.smoothaim.fovcheck.enabled && this.config.smoothaim.fovcheck.draw) this.drawFOV(this.config.smoothaim.fovcheck);
+    }
+
+    enemyClassTimer: number | null = null;
+
+    getEnemyClassInfo(game: any, player: any) {
+        const classIndex = Number(player?.c ?? player?.classIndex ?? player?.classId ?? player?.classID);
+        if(!Number.isInteger(classIndex) || classIndex < 0) return null;
+
+        const classes = game?.classConfig || game?.classes || (window as any).__ui?.classConfig || [];
+        const classInfo = classes[classIndex];
+        const weaponIndex = player.loadout?.[0] ?? classInfo?.loadout?.[0];
+        const weapon = game?.weaponConfig?.[weaponIndex] || player.weapon;
+        return {
+            classIndex,
+            className: classInfo?.name || ENEMY_CLASS_NAMES[classIndex] || `Class ${classIndex}`,
+            weaponIcon: typeof weapon?.icon === 'string' ? weapon.icon : ENEMY_CLASS_WEAPON_ICONS[classIndex] || ''
+        };
+    }
+
+    getEnemyClassSyncedEnemies(enemyTeam: number) {
+        return Object.values(enemyClassRoster)
+            .filter((record: any) => record && record.a && Number(record.t) === enemyTeam && this.getEnemyClassInfo(null, record));
+    }
+
+    getEnemyClassAssetUrl(root: ParentNode, folder: string, fileName: string) {
+        const marker = `/textures/${folder}/`;
+        const reference = root.querySelector(`img[src*="${marker}"]`) as HTMLImageElement | null;
+        try {
+            const url = new URL(reference?.src || marker + fileName, location.href);
+            const markerIndex = url.pathname.indexOf(marker);
+            url.pathname = (markerIndex >= 0 ? url.pathname.slice(0, markerIndex) : '') + marker + fileName;
+            return url.href;
+        } catch {
+            return marker + fileName;
+        }
+    }
+
+    rememberEnemyClassValue(element: HTMLElement, key: string, value: string) {
+        if(!(key in element.dataset)) element.dataset[key] = value || '__empty__';
+    }
+
+    restoreEnemyClassRow(row: Element) {
+        const classElement = row.querySelector('.compPLstCl[data-krunkceptiv-original-text]') as HTMLElement | null;
+        if(classElement) {
+            classElement.textContent = classElement.dataset.krunkceptivOriginalText === '__empty__' ? '' : classElement.dataset.krunkceptivOriginalText || '';
+            delete classElement.dataset.krunkceptivOriginalText;
+        }
+
+        const portrait = row.querySelector('.compPLstIcn[data-krunkceptiv-original-src]') as HTMLImageElement | null;
+        if(portrait) {
+            portrait.src = portrait.dataset.krunkceptivOriginalSrc === '__empty__' ? '' : portrait.dataset.krunkceptivOriginalSrc || '';
+            delete portrait.dataset.krunkceptivOriginalSrc;
+        }
+
+        row.querySelectorAll('.compPlWpIcn[data-krunkceptiv-generated]').forEach(image => image.remove());
+        row.removeAttribute(ENEMY_CLASS_ROW_MARKER);
+    }
+
+    revealEnemyClassRow(root: ParentNode, row: Element, player: any, game: any) {
+        const info = this.getEnemyClassInfo(game, player);
+        if(!info) return false;
+
+        const classElement = row.querySelector('.compPLstCl') as HTMLElement | null;
+        if(classElement) {
+            this.rememberEnemyClassValue(classElement, 'krunkceptivOriginalText', classElement.textContent || '');
+            classElement.textContent = info.className;
+        }
+
+        const portrait = row.querySelector('.compPLstIcn') as HTMLImageElement | null;
+        if(portrait) {
+            this.rememberEnemyClassValue(portrait, 'krunkceptivOriginalSrc', portrait.getAttribute('src') || '');
+            portrait.src = this.getEnemyClassAssetUrl(root, 'classes', `icon_${info.classIndex}.png`);
+        }
+
+        const weaponHolder = row.querySelector('.compPlWepsL, .compPlWepsR');
+        if(weaponHolder && info.weaponIcon) {
+            let image = weaponHolder.querySelector('.compPlWpIcn') as HTMLImageElement | null;
+            if(!image) {
+                image = document.createElement('img');
+                image.className = 'compPlWpIcn';
+                image.dataset.krunkceptivGenerated = '1';
+                weaponHolder.appendChild(image);
+            }
+            const fileName = info.weaponIcon.endsWith('.png') ? info.weaponIcon : `${info.weaponIcon}.png`;
+            image.src = this.getEnemyClassAssetUrl(root, 'weapons', fileName);
+        }
+
+        row.setAttribute(ENEMY_CLASS_ROW_MARKER, String(player.id ?? player.sid ?? info.classIndex));
+        return true;
+    }
+
+    getEnemyClassLocalTeam(leftList: HTMLElement, rightList: HTMLElement, players: any[]) {
+        const local = players.find((player: any) => player?.isYou);
+        const localTeam = Number(local?.team);
+        if(localTeam === 1 || localTeam === 2) return localTeam;
+        if(leftList.querySelector('.compSwpTmB')?.textContent?.includes('Leave Team')) return 1;
+        if(rightList.querySelector('.compSwpTmB')?.textContent?.includes('Leave Team')) return 2;
+        return 0;
+    }
+
+    updateEnemyClasses() {
+        if(!this.config.enemyClasses) {
+            document.querySelectorAll(`[${ENEMY_CLASS_ROW_MARKER}]`).forEach(row => this.restoreEnemyClassRow(row));
+            return;
+        }
+
+        const leftList = document.getElementById('compPlListL');
+        const rightList = document.getElementById('compPlListR');
+        if(!leftList || !rightList || (!leftList.querySelector('.compPlLitL') && !rightList.querySelector('.compPlLitR'))) {
+            document.querySelectorAll(`[${ENEMY_CLASS_ROW_MARKER}]`).forEach(row => this.restoreEnemyClassRow(row));
+            return;
+        }
+
+        const game = (window as any).__ui?.Game || this.game;
+        const players = game?.players?.list || [];
+        const localTeam = this.getEnemyClassLocalTeam(leftList, rightList, players);
+        if(!localTeam) return;
+
+        const enemyTeam = localTeam === 1 ? 2 : 1;
+        const syncedPlayers = this.getEnemyClassSyncedEnemies(enemyTeam);
+        const enemyPlayers = syncedPlayers.length
+            ? syncedPlayers
+            : players.filter((player: any) => player && !player.isYou && Number(player.team) === enemyTeam && this.getEnemyClassInfo(game, player));
+        const enemyRows = Array.from(
+            (enemyTeam === 1 ? leftList : rightList).querySelectorAll(enemyTeam === 1 ? '.compPlLitL' : '.compPlLitR')
+        );
+
+        enemyRows.forEach((row, index) => {
+            const player = enemyPlayers[index];
+            if(player) this.revealEnemyClassRow(document, row, player, game);
+            else if(row.hasAttribute(ENEMY_CLASS_ROW_MARKER)) this.restoreEnemyClassRow(row);
+        });
+    }
+
+    initEnemyClassReveal() {
+        if(this.enemyClassTimer !== null) return;
+        this.enemyClassTimer = window.setInterval(() => {
+            try {
+                this.updateEnemyClasses();
+            } catch {}
+        }, 100);
     }
 
     inputTick() {
