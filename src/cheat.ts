@@ -1,8 +1,61 @@
 // @ts-ignore
 import ui from './ui.html';
 import internalConfig from './config.json';
+import { randomToken } from './random';
 
-const ENEMY_CLASS_ROW_MARKER = 'data-krunkceptiv-class-revealed';
+const UI_PREFIX = randomToken();
+const STORAGE_KEY = randomToken();
+const ENEMY_CLASS_DATA_PREFIX = UI_PREFIX.slice(1);
+const ENEMY_CLASS_ROW_MARKER = `data-${ENEMY_CLASS_DATA_PREFIX}-class-revealed`;
+const ENEMY_CLASS_ORIGINAL_TEXT_ATTR = `data-${ENEMY_CLASS_DATA_PREFIX}-original-text`;
+const ENEMY_CLASS_ORIGINAL_SRC_ATTR = `data-${ENEMY_CLASS_DATA_PREFIX}-original-src`;
+const ENEMY_CLASS_GENERATED_ATTR = `data-${ENEMY_CLASS_DATA_PREFIX}-generated`;
+const ENEMY_CLASS_ORIGINAL_TEXT_KEY = `${ENEMY_CLASS_DATA_PREFIX}OriginalText`;
+const ENEMY_CLASS_ORIGINAL_SRC_KEY = `${ENEMY_CLASS_DATA_PREFIX}OriginalSrc`;
+const ENEMY_CLASS_GENERATED_KEY = `${ENEMY_CLASS_DATA_PREFIX}Generated`;
+
+function parseStoredConfig(raw: string) {
+    try { return JSON.parse(raw); } catch {}
+    try { return JSON.parse(atob(raw)); } catch {}
+    return null;
+}
+
+function isCheatConfig(value: any) {
+    return value && typeof value === 'object'
+        && value.esp && typeof value.esp === 'object'
+        && value.silentaim && typeof value.silentaim === 'object'
+        && value.smoothaim && typeof value.smoothaim === 'object'
+        && value.tracers && typeof value.tracers === 'object';
+}
+
+function collectStoredConfigs() {
+    const found: { key: string, config: any }[] = [];
+    try {
+        for(let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if(!key) continue;
+            const raw = localStorage.getItem(key);
+            if(!raw) continue;
+            const parsed = parseStoredConfig(raw);
+            if(isCheatConfig(parsed)) found.push({ key, config: parsed });
+        }
+    } catch {}
+    return found;
+}
+
+const initialStoredConfigs = collectStoredConfigs();
+const initialStoredConfig = initialStoredConfigs.length ? initialStoredConfigs[initialStoredConfigs.length - 1].config : null;
+if(initialStoredConfig) {
+    try { localStorage.setItem(STORAGE_KEY, btoa(JSON.stringify(initialStoredConfig))); } catch {}
+}
+for(const entry of initialStoredConfigs) {
+    try { localStorage.removeItem(entry.key); } catch {}
+}
+try {
+    localStorage.removeItem('Krunkceptiv');
+    localStorage.removeItem('kontraceptiv');
+} catch {}
+
 const ENEMY_CLASS_NAMES = [
     'Triggerman', 'Hunter', 'Run N Gun', 'Spray N Pray', 'Vince', 'Detective',
     'Marksman', 'Rocketeer', 'Agent', 'Runner', 'Deagler', 'Bowman', 'Commando',
@@ -139,12 +192,13 @@ function inspectEnemyClassMessage(event: MessageEvent) {
     }
 }
 
-(function initEnemyClassNetworkHook() {
-    const w = window as any;
-    if(w.__krunkceptivClassSocketHooked || !w.WebSocket) return;
-    w.__krunkceptivClassSocketHooked = true;
+let enemyClassSocketHooked = false;
 
-    const NativeWS = w.WebSocket;
+(function initEnemyClassNetworkHook() {
+    if(enemyClassSocketHooked || !window.WebSocket) return;
+    enemyClassSocketHooked = true;
+
+    const NativeWS = window.WebSocket;
     const Patched = function(this: any, url: string, protocols?: any) {
         const ws = protocols !== void 0 ? new NativeWS(url, protocols) : new NativeWS(url);
         ws.addEventListener('message', inspectEnemyClassMessage);
@@ -155,7 +209,7 @@ function inspectEnemyClassMessage(event: MessageEvent) {
     Patched.OPEN = NativeWS.OPEN;
     Patched.CLOSING = NativeWS.CLOSING;
     Patched.CLOSED = NativeWS.CLOSED;
-    w.WebSocket = Patched;
+    window.WebSocket = Patched;
 })();
 
 enum Inputs {
@@ -239,9 +293,7 @@ class Cheat {
     inputs: number[];
 
     constructor(overlay: any) {
-        let readConfig: any = {};
-        try { readConfig = JSON.parse(localStorage.Krunkceptiv) }
-        catch {}
+        let readConfig: any = initialStoredConfig || {};
 
         this.config = this.deepMerge({
             esp: {
@@ -286,6 +338,7 @@ class Cheat {
             openTabs: [],
             openSections: []
         }, readConfig);
+        this.saveConfig();
         
         this.overlay = overlay;
         this.ctx = this.overlay.canvas.getContext('2d');
@@ -344,12 +397,12 @@ class Cheat {
             }
         });
 
-        window.Krunkceptiv = {
+        const api: any = {
             get: (setting, last?: any) => {
                 if(!last) last = this.config;
                 let split = setting.split('.');
                 if(split.length == 1) return last[setting];
-                else return window.Krunkceptiv.get(split.slice(1).join('.'), last[split[0]]);
+                else return api.get(split.slice(1).join('.'), last[split[0]]);
             },
             set: (setting, value, last?: any) => {
                 if(!last) last = this.config;
@@ -358,7 +411,7 @@ class Cheat {
                     last[setting] = value;
                     this.saveConfig();
                 }
-                else return window.Krunkceptiv.set(split.slice(1).join('.'), value, last[split[0]]);
+                else return api.set(split.slice(1).join('.'), value, last[split[0]]);
             },
             toggle: (setting, last?: any) => {
                 if(!last) last = this.config;
@@ -367,7 +420,7 @@ class Cheat {
                     last[setting] = !last[setting];
                     this.saveConfig();
                 }
-                else return window.Krunkceptiv.toggle(split.slice(1).join('.'), last[split[0]]);
+                else return api.toggle(split.slice(1).join('.'), last[split[0]]);
             },
             dragTab: (event) => {
                 if((event.target as HTMLElement).classList.contains('minimize')) return;
@@ -404,8 +457,9 @@ class Cheat {
             },
             toggleSection: (element) => {
                 element.parentElement?.classList.toggle('open');
-                if(this.config.openSections.includes(element.id)) this.config.openSections.splice(this.config.openSections.indexOf(element.id), 1);
-                else this.config.openSections.push(element.id);
+                let sectionId = element.id.startsWith(UI_PREFIX) ? element.id.slice(UI_PREFIX.length) : element.id;
+                if(this.config.openSections.includes(sectionId)) this.config.openSections.splice(this.config.openSections.indexOf(sectionId), 1);
+                else this.config.openSections.push(sectionId);
                 this.saveConfig();
             },
             toggleTab: (event) => {
@@ -415,7 +469,7 @@ class Cheat {
                 if(!cont) return;
 
                 let index = Array.from(cont.children).findIndex(x => x.isSameNode(target));
-                let modules = document.getElementById('Krunkceptiv-module-container');
+                let modules = document.getElementById(UI_PREFIX + '-module-container');
                 if(!modules) return;
 
                 if(!this.config.openTabs.includes(index)) {
@@ -431,21 +485,23 @@ class Cheat {
                 }
             }
         };
+        (window as any)[UI_PREFIX] = api;
 
         let container = document.createElement('div');
-        container.innerHTML = ui;
+        container.innerHTML = ui.replaceAll('Krunkceptiv', UI_PREFIX);
         document.body.insertAdjacentElement('afterbegin', container);
 
-        let uiElem = document.getElementById('Krunkceptiv');
+        let uiElem = document.getElementById(UI_PREFIX + '');
 
         if(uiElem) {
             uiElem.style.transition = '.5s';
-            uiElem.style.opacity = '0';
-            uiElem.style.pointerEvents = 'none';
+            uiElem.style.opacity = '1';
+            uiElem.style.pointerEvents = 'all';
         }
 
         document.addEventListener('keydown', event => {
-            if(event.key === internalConfig.menuBind && uiElem) {
+            if(event.repeat) return;
+            if((event.key === internalConfig.menuBind || event.code === internalConfig.menuBind) && uiElem) {
                 if(uiElem.style.opacity === '0') {
                     uiElem.style.opacity = '1';
                     uiElem.style.pointerEvents = 'all';
@@ -456,7 +512,7 @@ class Cheat {
             }
         });
 
-        let modules = document.getElementById('Krunkceptiv-module-container');
+        let modules = document.getElementById(UI_PREFIX + '-module-container');
         if(modules) {
             for(let i = 0; i < modules.children.length; i++) {
                 let tab = (modules.children[i] as HTMLElement);
@@ -470,7 +526,7 @@ class Cheat {
             }
         }
 
-        let nav = document.getElementById('Krunkceptiv-nav');
+        let nav = document.getElementById(UI_PREFIX + '-nav');
         if(nav) {
             for(let i = 0; i < nav.children.length; i++) {
                 let element = (nav.children[i] as HTMLElement);
@@ -480,86 +536,88 @@ class Cheat {
 
         for(let i = 0; i < this.config.openSections.length; i++) {
             let id = this.config.openSections[i];
-            document.getElementById(id)?.parentElement?.classList.add('open');
+            document.getElementById(UI_PREFIX + id)?.parentElement?.classList.add('open');
         }
 
-        if(this.config.esp.enabled) document.getElementById('Krunkceptiv.esp.enabled')?.classList.add('on');
+        if(this.config.esp.enabled) document.getElementById(UI_PREFIX + '.esp.enabled')?.classList.add('on');
         if(this.config.esp.boxes) {
-            let boxes = document.getElementById('Krunkceptiv.esp.boxes');
+            let boxes = document.getElementById(UI_PREFIX + '.esp.boxes');
             if(boxes) (boxes as HTMLInputElement).checked = true;
         }
 
         if(this.config.esp.nametags) {
-            let nametags = document.getElementById('Krunkceptiv.esp.nametags');
+            let nametags = document.getElementById(UI_PREFIX + '.esp.nametags');
             if(nametags) (nametags as HTMLInputElement).checked = true;
         }
 
-        let espColor = document.getElementById('Krunkceptiv.esp.color') as HTMLInputElement;
+        let espColor = document.getElementById(UI_PREFIX + '.esp.color') as HTMLInputElement;
         if(espColor) espColor.value = this.config.esp.color;
 
-        if(this.config.noAdsFov) document.getElementById('Krunkceptiv.noAdsFov')?.classList.add('on');
+        if(this.config.noAdsFov) document.getElementById(UI_PREFIX + '.noAdsFov')?.classList.add('on');
         
-        if(this.config.tracers.enabled) document.getElementById('Krunkceptiv.tracers.enabled')?.classList.add('on');
-        let tracerColor = document.getElementById('Krunkceptiv.tracers.color') as HTMLInputElement;
+        if(this.config.tracers.enabled) document.getElementById(UI_PREFIX + '.tracers.enabled')?.classList.add('on');
+        let tracerColor = document.getElementById(UI_PREFIX + '.tracers.color') as HTMLInputElement;
         if(tracerColor) tracerColor.value = this.config.tracers.color;
-        let tracerVisibleOnly = document.getElementById('Krunkceptiv.tracers.visibleOnly') as HTMLInputElement;
+        let tracerVisibleOnly = document.getElementById(UI_PREFIX + '.tracers.visibleOnly') as HTMLInputElement;
         if(tracerVisibleOnly && this.config.tracers.visibleOnly) tracerVisibleOnly.checked = true;
 
-        if(this.config.silentaim.enabled) document.getElementById('Krunkceptiv.silentaim.enabled')?.classList.add('on');
-        let silentFovCheck = document.getElementById('Krunkceptiv.silentaim.fovcheck.enabled') as HTMLInputElement;
+        if(this.config.silentaim.enabled) document.getElementById(UI_PREFIX + '.silentaim.enabled')?.classList.add('on');
+        let silentFovCheck = document.getElementById(UI_PREFIX + '.silentaim.fovcheck.enabled') as HTMLInputElement;
         if(silentFovCheck && this.config.silentaim.fovcheck.enabled) silentFovCheck.checked = true;
-        document.getElementById('Krunkceptiv.silentaim.fovcheck.type')?.children[this.config.silentaim.fovcheck.type]?.dispatchEvent(new Event('click', { bubbles: true }));
-        let silentFovDraw = document.getElementById('Krunkceptiv.silentaim.fovcheck.draw') as HTMLInputElement;
+        document.getElementById(UI_PREFIX + '.silentaim.fovcheck.type')?.children[this.config.silentaim.fovcheck.type]?.dispatchEvent(new Event('click', { bubbles: true }));
+        let silentFovDraw = document.getElementById(UI_PREFIX + '.silentaim.fovcheck.draw') as HTMLInputElement;
         if(silentFovDraw && this.config.silentaim.fovcheck.draw) silentFovDraw.checked = true;
-        let silentFovColor = document.getElementById('Krunkceptiv.silentaim.fovcheck.color') as HTMLInputElement;
+        let silentFovColor = document.getElementById(UI_PREFIX + '.silentaim.fovcheck.color') as HTMLInputElement;
         if(silentFovColor) silentFovColor.value = this.config.silentaim.fovcheck.color;
-        let silentFovSize = document.getElementById('Krunkceptiv.silentaim.fovcheck.size') as HTMLInputElement;
+        let silentFovSize = document.getElementById(UI_PREFIX + '.silentaim.fovcheck.size') as HTMLInputElement;
         if(silentFovSize) {
             silentFovSize.value = this.config.silentaim.fovcheck.size.toString();
             silentFovSize.dispatchEvent(new Event('input'));
         }
-        let silentFovThickness = document.getElementById('Krunkceptiv.silentaim.fovcheck.thickness') as HTMLInputElement;
+        let silentFovThickness = document.getElementById(UI_PREFIX + '.silentaim.fovcheck.thickness') as HTMLInputElement;
         if(silentFovThickness) {
             silentFovThickness.value = this.config.silentaim.fovcheck.thickness.toString();
             silentFovThickness.dispatchEvent(new Event('input'));
         }
         
-        if(this.config.smoothaim.enabled) document.getElementById('Krunkceptiv.smoothaim.enabled')?.classList.add('on');
-        let smoothX = document.getElementById('Krunkceptiv.smoothaim.x') as HTMLInputElement;
+        if(this.config.smoothaim.enabled) document.getElementById(UI_PREFIX + '.smoothaim.enabled')?.classList.add('on');
+        let smoothX = document.getElementById(UI_PREFIX + '.smoothaim.x') as HTMLInputElement;
         if(smoothX) {
             smoothX.value = this.config.smoothaim.x.toString();
             smoothX.dispatchEvent(new Event('input'));
         }
-        let smoothY = document.getElementById('Krunkceptiv.smoothaim.y') as HTMLInputElement;
+        let smoothY = document.getElementById(UI_PREFIX + '.smoothaim.y') as HTMLInputElement;
         if(smoothY) {
             smoothY.value = this.config.smoothaim.y.toString();
             smoothY.dispatchEvent(new Event('input'));
         }
-        let smoothFovCheck = document.getElementById('Krunkceptiv.smoothaim.fovcheck.enabled') as HTMLInputElement;
+        let smoothFovCheck = document.getElementById(UI_PREFIX + '.smoothaim.fovcheck.enabled') as HTMLInputElement;
         if(smoothFovCheck && this.config.smoothaim.fovcheck.enabled) smoothFovCheck.checked = true;
-        document.getElementById('Krunkceptiv.smoothaim.fovcheck.type')?.children[this.config.smoothaim.fovcheck.type]?.dispatchEvent(new Event('click', { bubbles: true }));
-        let smoothFovDraw = document.getElementById('Krunkceptiv.smoothaim.fovcheck.draw') as HTMLInputElement;
+        document.getElementById(UI_PREFIX + '.smoothaim.fovcheck.type')?.children[this.config.smoothaim.fovcheck.type]?.dispatchEvent(new Event('click', { bubbles: true }));
+        let smoothFovDraw = document.getElementById(UI_PREFIX + '.smoothaim.fovcheck.draw') as HTMLInputElement;
         if(smoothFovDraw && this.config.smoothaim.fovcheck.draw) smoothFovDraw.checked = true;
-        let smoothFovColor = document.getElementById('Krunkceptiv.smoothaim.fovcheck.color') as HTMLInputElement;
+        let smoothFovColor = document.getElementById(UI_PREFIX + '.smoothaim.fovcheck.color') as HTMLInputElement;
         if(smoothFovColor) smoothFovColor.value = this.config.smoothaim.fovcheck.color;
-        let smoothFovSize = document.getElementById('Krunkceptiv.smoothaim.fovcheck.size') as HTMLInputElement;
+        let smoothFovSize = document.getElementById(UI_PREFIX + '.smoothaim.fovcheck.size') as HTMLInputElement;
         if(smoothFovSize) {
             smoothFovSize.value = this.config.smoothaim.fovcheck.size.toString();
             smoothFovSize.dispatchEvent(new Event('input'));
         }
-        let smoothFovThickness = document.getElementById('Krunkceptiv.smoothaim.fovcheck.thickness') as HTMLInputElement;
+        let smoothFovThickness = document.getElementById(UI_PREFIX + '.smoothaim.fovcheck.thickness') as HTMLInputElement;
         if(smoothFovThickness) {
             smoothFovThickness.value = this.config.smoothaim.fovcheck.thickness.toString();
             smoothFovThickness.dispatchEvent(new Event('input'));
         }
 
-        if(this.config.wallbangs) document.getElementById('Krunkceptiv.wallbangs')?.classList.add('on');
-        if(this.config.enemyClasses) document.getElementById('Krunkceptiv.enemyClasses')?.classList.add('on');
+        if(this.config.wallbangs) document.getElementById(UI_PREFIX + '.wallbangs')?.classList.add('on');
+        if(this.config.enemyClasses) document.getElementById(UI_PREFIX + '.enemyClasses')?.classList.add('on');
         this.initEnemyClassReveal();
     }
 
     saveConfig() {
-        localStorage.Krunkceptiv = JSON.stringify(this.config);
+        try {
+            localStorage.setItem(STORAGE_KEY, btoa(JSON.stringify(this.config)));
+        } catch {}
     }
 
     deepMerge(obj1: any, obj2: any) {
@@ -906,19 +964,19 @@ class Cheat {
     }
 
     restoreEnemyClassRow(row: Element) {
-        const classElement = row.querySelector('.compPLstCl[data-krunkceptiv-original-text]') as HTMLElement | null;
+        const classElement = row.querySelector(`.compPLstCl[${ENEMY_CLASS_ORIGINAL_TEXT_ATTR}]`) as HTMLElement | null;
         if(classElement) {
-            classElement.textContent = classElement.dataset.krunkceptivOriginalText === '__empty__' ? '' : classElement.dataset.krunkceptivOriginalText || '';
-            delete classElement.dataset.krunkceptivOriginalText;
+            classElement.textContent = classElement.dataset[ENEMY_CLASS_ORIGINAL_TEXT_KEY] === '__empty__' ? '' : classElement.dataset[ENEMY_CLASS_ORIGINAL_TEXT_KEY] || '';
+            delete classElement.dataset[ENEMY_CLASS_ORIGINAL_TEXT_KEY];
         }
 
-        const portrait = row.querySelector('.compPLstIcn[data-krunkceptiv-original-src]') as HTMLImageElement | null;
+        const portrait = row.querySelector(`.compPLstIcn[${ENEMY_CLASS_ORIGINAL_SRC_ATTR}]`) as HTMLImageElement | null;
         if(portrait) {
-            portrait.src = portrait.dataset.krunkceptivOriginalSrc === '__empty__' ? '' : portrait.dataset.krunkceptivOriginalSrc || '';
-            delete portrait.dataset.krunkceptivOriginalSrc;
+            portrait.src = portrait.dataset[ENEMY_CLASS_ORIGINAL_SRC_KEY] === '__empty__' ? '' : portrait.dataset[ENEMY_CLASS_ORIGINAL_SRC_KEY] || '';
+            delete portrait.dataset[ENEMY_CLASS_ORIGINAL_SRC_KEY];
         }
 
-        row.querySelectorAll('.compPlWpIcn[data-krunkceptiv-generated]').forEach(image => image.remove());
+        row.querySelectorAll(`.compPlWpIcn[${ENEMY_CLASS_GENERATED_ATTR}]`).forEach(image => image.remove());
         row.removeAttribute(ENEMY_CLASS_ROW_MARKER);
     }
 
@@ -928,13 +986,13 @@ class Cheat {
 
         const classElement = row.querySelector('.compPLstCl') as HTMLElement | null;
         if(classElement) {
-            this.rememberEnemyClassValue(classElement, 'krunkceptivOriginalText', classElement.textContent || '');
+            this.rememberEnemyClassValue(classElement, ENEMY_CLASS_ORIGINAL_TEXT_KEY, classElement.textContent || '');
             classElement.textContent = info.className;
         }
 
         const portrait = row.querySelector('.compPLstIcn') as HTMLImageElement | null;
         if(portrait) {
-            this.rememberEnemyClassValue(portrait, 'krunkceptivOriginalSrc', portrait.getAttribute('src') || '');
+            this.rememberEnemyClassValue(portrait, ENEMY_CLASS_ORIGINAL_SRC_KEY, portrait.getAttribute('src') || '');
             portrait.src = this.getEnemyClassAssetUrl(root, 'classes', `icon_${info.classIndex}.png`);
         }
 
@@ -944,7 +1002,7 @@ class Cheat {
             if(!image) {
                 image = document.createElement('img');
                 image.className = 'compPlWpIcn';
-                image.dataset.krunkceptivGenerated = '1';
+                image.dataset[ENEMY_CLASS_GENERATED_KEY] = '1';
                 weaponHolder.appendChild(image);
             }
             const fileName = info.weaponIcon.endsWith('.png') ? info.weaponIcon : `${info.weaponIcon}.png`;

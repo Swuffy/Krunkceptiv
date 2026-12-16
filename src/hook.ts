@@ -1,6 +1,8 @@
 import Cheat from './cheat';
+import { randomToken } from './random';
 
 let initialized = false;
+const RENDERERS_KEY = randomToken();
 
 function initHook() {
     if(initialized) return;
@@ -14,7 +16,7 @@ function initHook() {
         };
     }
 
-    (window as Window & typeof globalThis & { renderers: any[] }).renderers = [];
+    (window as any)[RENDERERS_KEY] = [];
 
     const originalDecode = window.TextDecoder.prototype.decode;
     const originalTextDecoder = window.TextDecoder;
@@ -30,7 +32,7 @@ function initHook() {
                 decode(input?: any, options?: any) {
                     let text = originalDecode.apply(this, arguments as any);
                     if(typeof text === 'string' && text.length > 600000) {
-                        text = text.replaceAll(/([ïíìiî]+)\[['`"](HELPER|addDeathMarker|shoSpdLines)['`"]\]/gi, "((window.renderers.includes($1) ? null : window.renderers.push($1)), $1).$2");
+                        text = text.replaceAll(/([ïíìiî]+)\[['`"](HELPER|addDeathMarker|shoSpdLines)['`"]\]/gi, `((window.${RENDERERS_KEY}.includes($1) ? null : window.${RENDERERS_KEY}.push($1)), $1).$2`);
                     }
                     return text;
                 }
@@ -39,8 +41,9 @@ function initHook() {
     });
 
     const interval = window.setInterval(() => {
-        if((window as Window & typeof globalThis & { renderers: any[] }).renderers.length) {
-            new Cheat((window as Window & typeof globalThis & { renderers: any[] }).renderers[0]);
+        const renderers = (window as any)[RENDERERS_KEY] as any[];
+        if(renderers && renderers.length) {
+            new Cheat(renderers[0]);
             window.clearInterval(interval);
         }
     }, 0);
