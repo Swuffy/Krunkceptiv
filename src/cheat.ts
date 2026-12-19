@@ -366,9 +366,8 @@ class Cheat {
                     args[3][this.gameRenderHooked] = true;
                     args[3].renderer.render = new Proxy(args[3].renderer.render, {
                         apply: (target, that, args) => {
-                            let _r = target.apply(that, args);
                             this.gameFrame();
-                            return _r;
+                            return target.apply(that, args);
                         }
                     });
                 }
@@ -843,9 +842,20 @@ class Cheat {
         }
         if(!this.controls || !this.THREE || !player.active || player.isYou || (this.me?.team && this.me.team === player.team) || !player.objInstances) return;
 
+        let target = player.objInstances.position.clone();
+        let camera = this.renderer.camera;
+        let viewPos = target.clone().applyMatrix4(camera.matrixWorldInverse);
+        if(viewPos.z >= 0) {
+            let dirLen = Math.hypot(viewPos.x, viewPos.y) || 1;
+            let dirX = viewPos.x / dirLen;
+            let dirY = viewPos.y / dirLen;
+            if(viewPos.x === 0 && viewPos.y === 0) dirX = 1;
+            target.set(dirX * 1000, dirY * 1000, -1).applyMatrix4(camera.matrixWorld);
+        }
+
         let points = [
             crosshairVec,
-            player.objInstances.position.clone()
+            target
         ]
 
         if(!tracerLine) {
@@ -854,7 +864,11 @@ class Cheat {
                 object: new this.THREE.Line()
             };
             tracerLine.object.frustumCulled = false;
-            tracerLine.object.depthTest = false;
+            tracerLine.object.renderOrder = 9999;
+            tracerLine.object.material.transparent = true;
+            tracerLine.object.material.depthTest = false;
+            tracerLine.object.material.depthWrite = false;
+            tracerLine.object.material.fog = false;
 
             this.renderer.scene.add(tracerLine.object);
             this.tracerLines.push(tracerLine);
@@ -871,14 +885,16 @@ class Cheat {
         let players = this.game?.players.list;
         let remove: any[] = [...this.tracerLines];
 
-        let crosshairVec = this.controls.object.position.clone();
+        let crosshairVec = new this.THREE.Vector3();
         let worldDir = new this.THREE.Vector3(0, 0, 0);
+        this.renderer.camera.getWorldPosition(crosshairVec);
         this.renderer.camera.getWorldDirection(worldDir);
         crosshairVec.add(worldDir);
 
         if(this.config.tracers.enabled) for(let i = 0; i < players.length; i++) {
             this.tracers(players[i], crosshairVec);
-            remove.splice(remove.findIndex(x => x.playerId == players[i].id), 1);
+            let removeIndex = remove.findIndex(x => x.playerId == players[i].id);
+            if(removeIndex >= 0) remove.splice(removeIndex, 1);
         }
 
         for(let i = 0; i < remove.length; i++) {

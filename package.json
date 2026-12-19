@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "",
   "main": "src/index.ts",
-  "author": "z3db0y",
+  "author": "used to be z3db0y",
   "scripts": {
     "build": "node build.js"
   },

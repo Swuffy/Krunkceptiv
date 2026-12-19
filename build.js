@@ -22,7 +22,7 @@ let buildCheat = async () => {
                         // @name         Krunkceptiv
                         // @version      1.0.0
                         // @description  A krunker cheat
-                        // @author       z3db0y
+                        // @author       used to be used to be z3db0y
                         // @match        *://*.krunker.io/*
                         // @icon         https://www.google.com/s2/favicons?sz=64&domain=krunker.io
                         // @grant        none
