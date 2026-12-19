@@ -243,6 +243,7 @@ class Cheat {
         },
         wallbangs: boolean;
         autoReload: boolean;
+        yvelBhop: boolean;
         noAdsFov: boolean;
         enemyClasses: boolean;
         silentaim: {
@@ -307,6 +308,7 @@ class Cheat {
             },
             wallbangs: false,
             autoReload: false,
+            yvelBhop: false,
             noAdsFov: false,
             enemyClasses: false,
             silentaim: {
@@ -631,6 +633,7 @@ class Cheat {
 
         if(this.config.wallbangs) document.getElementById(UI_PREFIX + '.wallbangs')?.classList.add('on');
         if(this.config.autoReload) document.getElementById(UI_PREFIX + '.autoReload')?.classList.add('on');
+        if(this.config.yvelBhop) document.getElementById(UI_PREFIX + '.yvelBhop')?.classList.add('on');
         if(this.config.enemyClasses) document.getElementById(UI_PREFIX + '.enemyClasses')?.classList.add('on');
         this.initEnemyClassReveal();
     }
@@ -1118,6 +1121,16 @@ class Cheat {
     autoReloadUntil = 0;
 
     inputTick() {
+        if(this.config.yvelBhop && this.me && this.inputs && this.inputs[Inputs.Jump]) {
+            let yVelocity = (this.me as any).velocity?.y ?? 0;
+            if(yVelocity < 0) {
+                this.inputs[Inputs.Crouch] = 1;
+                this.inputs[Inputs.Jump] = 0;
+            } else {
+                this.inputs[Inputs.Crouch] = 0;
+                this.inputs[Inputs.Jump] = this.me.didJump ? 0 : 1;
+            }
+        }
         if(this.config.autoReload && this.me && this.inputs) {
             let ammos = (this.me as any).ammos;
             let loadoutIndex = (this.me as any).loadoutIndex ?? 0;

@@ -30,6 +30,8 @@ interface Player {
     canBeSeen: boolean;
     recoilAnimY: number;
     didShoot: boolean;
+    didJump?: boolean;
+    velocity?: THREE.Vector3;
 }
 
 interface GameManager {
