@@ -242,6 +242,7 @@ class Cheat {
             color: string;
         },
         wallbangs: boolean;
+        autoReload: boolean;
         noAdsFov: boolean;
         enemyClasses: boolean;
         silentaim: {
@@ -257,6 +258,7 @@ class Cheat {
         };
         smoothaim: {
             enabled: boolean;
+            mode: string;
             x: number;
             y: number;
             fovcheck: {
@@ -273,6 +275,7 @@ class Cheat {
             color: string;
             visibleOnly: boolean;
         };
+        uiVisible: boolean;
         tabPositions: {
             [key: number]: [number, number];
         };
@@ -303,6 +306,7 @@ class Cheat {
                 color: '#ffffff'
             },
             wallbangs: false,
+            autoReload: false,
             noAdsFov: false,
             enemyClasses: false,
             silentaim: {
@@ -318,6 +322,7 @@ class Cheat {
             },
             smoothaim: {
                 enabled: false,
+                mode: 'always',
                 x: 0.5,
                 y: 0.5,
                 fovcheck: {
@@ -334,6 +339,7 @@ class Cheat {
                 color: '#ffffff',
                 visibleOnly: false
             },
+            uiVisible: true,
             tabPositions: {},
             openTabs: [],
             openSections: []
@@ -493,21 +499,25 @@ class Cheat {
         let uiElem = document.getElementById(UI_PREFIX + '');
 
         if(uiElem) {
+            let visible = this.config.uiVisible !== false;
             uiElem.style.transition = '.5s';
-            uiElem.style.opacity = '1';
-            uiElem.style.pointerEvents = 'all';
+            uiElem.style.opacity = visible ? '1' : '0';
+            uiElem.style.pointerEvents = visible ? 'all' : 'none';
         }
 
         document.addEventListener('keydown', event => {
             if(event.repeat) return;
             if((event.key === internalConfig.menuBind || event.code === internalConfig.menuBind) && uiElem) {
-                if(uiElem.style.opacity === '0') {
+                let visible = uiElem.style.opacity === '0';
+                if(visible) {
                     uiElem.style.opacity = '1';
                     uiElem.style.pointerEvents = 'all';
                 } else {
                     uiElem.style.opacity = '0';
                     uiElem.style.pointerEvents = 'none';
                 }
+                this.config.uiVisible = visible;
+                this.saveConfig();
             }
         });
 
@@ -590,6 +600,17 @@ class Cheat {
             smoothY.value = this.config.smoothaim.y.toString();
             smoothY.dispatchEvent(new Event('input'));
         }
+        let smoothMode = document.getElementById(UI_PREFIX + '.smoothaim.mode');
+        if(smoothMode) {
+            let mode = this.config.smoothaim.mode || 'always';
+            let options = Array.from(smoothMode.children) as HTMLElement[];
+            let selected = options.find(x => x.dataset.value === mode) || options[0];
+            options.forEach(x => x.classList.toggle('selected', x === selected));
+            if(selected) {
+                let title = smoothMode.parentElement?.children[0]?.children[0];
+                if(title) title.textContent = selected.textContent || '';
+            }
+        }
         let smoothFovCheck = document.getElementById(UI_PREFIX + '.smoothaim.fovcheck.enabled') as HTMLInputElement;
         if(smoothFovCheck && this.config.smoothaim.fovcheck.enabled) smoothFovCheck.checked = true;
         document.getElementById(UI_PREFIX + '.smoothaim.fovcheck.type')?.children[this.config.smoothaim.fovcheck.type]?.dispatchEvent(new Event('click', { bubbles: true }));
@@ -609,6 +630,7 @@ class Cheat {
         }
 
         if(this.config.wallbangs) document.getElementById(UI_PREFIX + '.wallbangs')?.classList.add('on');
+        if(this.config.autoReload) document.getElementById(UI_PREFIX + '.autoReload')?.classList.add('on');
         if(this.config.enemyClasses) document.getElementById(UI_PREFIX + '.enemyClasses')?.classList.add('on');
         this.initEnemyClassReveal();
     }
@@ -653,6 +675,19 @@ class Cheat {
 
     normalize(angle: number) {
         return (angle + Math.PI) % (Math.PI * 2) - Math.PI;
+    }
+
+    smoothnessMultiplier(smoothFactor: number) {
+        if(smoothFactor <= 0) return 1;
+        if(smoothFactor > 1) return 0.01 / smoothFactor;
+        return 1 - Math.log10(smoothFactor * 9 + 1) * 0.99;
+    }
+
+    smoothAimActive() {
+        let mode = this.config.smoothaim.mode;
+        if(mode === 'scope') return !!this.inputs?.[Inputs.Scope];
+        if(mode === 'shoot') return !!this.inputs?.[Inputs.Shoot];
+        return true;
     }
 
     esp(player: Player) {
@@ -703,18 +738,17 @@ class Cheat {
             this.inputs[Inputs.YDir] = angles[1] * 1e3;
         }
 
-        if(this.config.smoothaim.enabled && (!this.config.smoothaim.fovcheck.enabled || this.inFOV(target.player, this.config.smoothaim.fovcheck.type, this.config.smoothaim.fovcheck.size))) {
-            let dx = this.normalize(angles[0] - this.normalize(this.controls.object.rotation.y));
-            let dy = this.normalize(angles[1] - this.normalize(this.controls.pchObjc.rotation.x));
+        if(this.config.smoothaim.enabled && this.smoothAimActive() && (!this.config.smoothaim.fovcheck.enabled || this.inFOV(target.player, this.config.smoothaim.fovcheck.type, this.config.smoothaim.fovcheck.size))) {
+            let curYaw = this.controls.object.rotation.y;
+            let curPitch = this.controls.pchObjc.rotation.x;
+            let smoothX = this.smoothnessMultiplier(this.config.smoothaim.x);
+            let smoothY = this.smoothnessMultiplier(this.config.smoothaim.y);
 
-            let moveX = Math.min(0.1 - (this.config.smoothaim.x / 10), Math.abs(dx));
-            let moveY = Math.min(0.1 - (this.config.smoothaim.y / 10), Math.abs(dy));
+            let dYaw = Math.atan2(Math.sin(angles[0] - curYaw), Math.cos(angles[0] - curYaw));
+            let dPitch = Math.atan2(Math.sin(angles[1] - curPitch), Math.cos(angles[1] - curPitch));
 
-            if(dx < 0) moveX *= -1;
-            if(dy < 0) moveY *= -1;
-
-            this.controls.object.rotation.y += moveX;
-            this.controls.pchObjc.rotation.x += moveY;
+            this.controls.object.rotation.y = curYaw + dYaw * smoothX;
+            this.controls.pchObjc.rotation.x = curPitch + dPitch * smoothY;
         }
     }
 
@@ -1081,7 +1115,22 @@ class Cheat {
         }, 100);
     }
 
+    autoReloadUntil = 0;
+
     inputTick() {
+        if(this.config.autoReload && this.me && this.inputs) {
+            let ammos = (this.me as any).ammos;
+            let loadoutIndex = (this.me as any).loadoutIndex ?? 0;
+            if(Array.isArray(ammos) && !ammos[loadoutIndex]) {
+                let frame = this.inputs[Inputs.Frame] || 0;
+                if(this.autoReloadUntil === 0 || frame < this.autoReloadUntil) {
+                    this.inputs[Inputs.Reload] = 1;
+                    if(this.autoReloadUntil === 0) this.autoReloadUntil = frame + 5;
+                }
+            } else {
+                this.autoReloadUntil = 0;
+            }
+        }
         if(this.aimbotTarget) this.aimbot(this.aimbotTarget);
     }
 }
