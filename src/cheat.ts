@@ -505,18 +505,21 @@ class Cheat {
             uiElem.style.transition = '.5s';
             uiElem.style.opacity = visible ? '1' : '0';
             uiElem.style.pointerEvents = visible ? 'all' : 'none';
+            uiElem.style.display = visible ? '' : 'none';
         }
 
         document.addEventListener('keydown', event => {
             if(event.repeat) return;
             if((event.key === internalConfig.menuBind || event.code === internalConfig.menuBind) && uiElem) {
-                let visible = uiElem.style.opacity === '0';
+                let visible = uiElem.style.display === 'none';
                 if(visible) {
+                    uiElem.style.display = '';
                     uiElem.style.opacity = '1';
                     uiElem.style.pointerEvents = 'all';
                 } else {
                     uiElem.style.opacity = '0';
                     uiElem.style.pointerEvents = 'none';
+                    uiElem.style.display = 'none';
                 }
                 this.config.uiVisible = visible;
                 this.saveConfig();
