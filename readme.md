@@ -1,4 +1,4 @@
-This cheat made by @z3db0y, edited by me because im bored.
+This cheat made by @z3db0y, modified by me because im bored.
 Renamed some variables because FRVR employees think they're genius at catching cheaters by checking local storage "KrUNkER ChEaT ChEcK".
 
 Build:" https://github.com/Swuffy/Krunkceptiv/blob/main/bundle.user.js "
